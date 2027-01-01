@@ -1,0 +1,47 @@
+name: Build Power Meter CN
+
+on:
+  push:
+    branches: [power-meter]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download sensor library (official release)
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest" -Headers @{ "User-Agent" = "power-meter-build" }
+          $asset = $rel.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1
+          if (-not $asset) { throw "No zip asset in latest release" }
+          Write-Host "Release $($rel.tag_name) asset $($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile lhm.zip
+          Expand-Archive -Path lhm.zip -DestinationPath lhm -Force
+          Get-ChildItem lhm | Select-Object Name
+
+      - name: Compile Chinese power meter
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /out:"dist\电脑电量统计.exe" /reference:"lhm\LibreHardwareMonitorLib.dll" /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /win32manifest:"power-meter\app.manifest" "power-meter\Program.cs"
+          if ($LASTEXITCODE -ne 0) { throw "csc failed" }
+          Copy-Item lhm\*.dll dist\
+          Copy-Item "power-meter\电脑电量统计.exe.config" dist\
+          Copy-Item "power-meter\说明.txt" dist\
+          Copy-Item "power-meter\Program.cs" dist\
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: power-meter-cn
+          path: dist
+          retention-days: 30
